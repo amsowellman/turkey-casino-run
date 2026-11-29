@@ -101,7 +101,8 @@ function playTone(freq, dur, type, vol){
 }
 const MUSIC = {
   1: { b:[98,98,131,117], l:[392,523,659,784], s:270 },     // jazzy casino swing
-  2: { b:[131,165,175,131], l:[523,659,784,880], s:230 }    // bright beach calypso
+  2: { b:[131,165,175,131], l:[523,659,784,880], s:230 },   // bright beach calypso
+  3: { b:[147,196,165,220], l:[587,740,880,988], s:250 }    // alpine yodel bounce
 };
 let mStep = 0;
 setInterval(() => {
@@ -110,8 +111,25 @@ setInterval(() => {
   if (mStep % 4 === 0) playTone(M.b[(mStep/4) % 4], 0.24, "triangle", 0.05);
   if (mStep % 8 === 2) playTone(M.l[(mStep/2|0) % 4], 0.12, "square", 0.025);
   if (mStep % 8 === 6) playTone(M.l[(mStep/2+2|0) % 4], 0.1, "triangle", 0.03);
+  // beach ambience: waves + gulls
+  if (lvl===2){
+    if (mStep === 0) waveNoise();
+    if (mStep === 10) { playTone(1200,0.18,"sine",0.05); playTone(900,0.22,"sine",0.04); }
+  }
   mStep = (mStep + 1) % 16;
 }, 270);
+function waveNoise(){
+  if (muted) return;
+  try {
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    const len = actx.sampleRate*0.9, buf = actx.createBuffer(1,len,actx.sampleRate), d = buf.getChannelData(0);
+    for (let i=0;i<len;i++) d[i] = (Math.random()*2-1)*0.12*Math.sin(Math.PI*i/len);
+    const src = actx.createBufferSource(); src.buffer = buf;
+    const f = actx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=600;
+    const g = actx.createGain(); g.gain.value=0.06;
+    src.connect(f); f.connect(g); g.connect(actx.destination); src.start();
+  } catch(e){}
+}
 
 // --- input ---
 const keys = {};
@@ -176,7 +194,7 @@ const LEVELS = {
    [5080,260,480,40,0],
   ],
   coins:[[700,330],[950,260],[1280,240],[1600,440],[1850,440],[2100,310],[2400,260],[2550,440],[3000,440],[3100,380],[3400,440],[3900,440],[4100,440],[4420,370],[4680,280],[4850,200],[5250,200],[5450,200]],
-  lasers:[[1300,240],[3900,300]],
+  lasers:[[1300,240],[3900,300],[4550,200],[5150,200]],
   rockets:[[1900,240],[4600,200]],
   traps:[[200,484],[330,484],[700,484],[980,484],[1200,286],[1450,484],[1650,484],[2100,484],[2280,484],[2700,484],[2980,484],[3120,426],[3450,484],[3900,484],[4150,484],[5200,246]],
   enemies:[{x:800,y:452,r:200,s:120,type:0},{x:1650,y:452,r:240,s:140,type:1},{x:2600,y:452,r:220,s:120,type:0},{x:3400,y:452,r:260,s:150,type:1},{x:3950,y:452,r:240,s:130,type:0},{x:5200,y:212,r:300,s:160,type:1}],
@@ -186,7 +204,7 @@ let plats=[], coins=[], enemies=[], rockets=[], lasers=[], traps=[];
 let bolts = [], fireCd = 0, particles = [];
 let lvl=1, LEVEL_END=6060;
 const bgImgs = [null, null]; let bgLoaded = [false,false];
-[["bg-casino.jpg",0],["bg-beach.jpg",1]].forEach(([src,i]) => {
+[["bg-casino.jpg",0],["bg-beach.jpg",1],["bg-mountain.jpg",2]].forEach(([src,i]) => {
   const im = new Image();
   im.onload = () => { bgImgs[i] = im; bgLoaded[i] = true; };
   im.src = src;
@@ -195,6 +213,8 @@ const bgImgs = [null, null]; let bgLoaded = [false,false];
 // turkey
 const P = {x:60,y:440,vx:0,vy:0,w:38,h:40,onGround:false,jumps:0,face:1,anim:0,lastSafe:{x:60,y:440}};
 let camX = 0, state = "play", score = 0, deaths = 0, best = 0;
+const boss = {active:false, x:0, y:122, hp:8, maxhp:8, s:110, dir:1, flash:0, winT:0};
+let tongueT = 0, frogSpots = [];
 let msg = "", msgT = 0;
 
 function loadLevel(n, keepHP){
@@ -204,9 +224,11 @@ function loadLevel(n, keepHP){
   lasers = L.lasers.map(l => ({x:l[0],y:l[1],taken:false}));
   rockets = L.rockets.map(r => ({x:r[0],y:r[1],taken:false}));
   traps = L.traps.map(t => ({x:t[0],y:t[1],alive:true}));
-  enemies = L.enemies.map(e => ({...e, x0:e.x, dir:1, dead:false}));
+  enemies = L.enemies.map(e => ({...e, x0:e.x, dir:1, dead:false, hp:e.hp||1}));
+  frogSpots = (L.frog||[]).map(f => ({x:f[0],y:f[1],taken:false}));
   bolts = []; particles = [];
-  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1,fuel:0,ammo:0,invuln:0});
+  boss.active = false; boss.winT = 0;
+  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1,fuel:0,ammo:0,invuln:0,frog:false,tongueT:0});
   P.hp = keepHP ? P.hp : 10;
   camX = 0;
 }
@@ -261,7 +283,7 @@ function update(dt){
   if (mx) { P.face = mx; P.anim += dt*10; }
   const jumping = (keys.Space||keys.ArrowUp||keys.KeyW) || gpJump;
   if (jumping && !P.jumpHeld && P.jumps < 2){
-    P.vy = -(P.jumps===0 ? JUMP : DJUMP);
+    P.vy = -(P.jumps===0 ? JUMP : DJUMP) * (P.frog ? 1.32 : 1);
     P.jumps++;
     beep(P.jumps===1?520:640,0.09,"square");
   }
@@ -281,7 +303,7 @@ function update(dt){
       break;
     }
   } catch(e){}
-  if (fire && P.ammo > 0 && fireCd <= 0){
+  if (fire && P.ammo > 0 && fireCd <= 0 && !P.frog){
     fireCd = 0.16; P.ammo--;
     bolts.push({x:P.x+P.w/2+P.face*30, y:P.y+10, vx:P.face*950, t:1.6});
     beep(1400,0.06,"square",0.1); beep(700,0.04,"sawtooth",0.06);
@@ -302,6 +324,43 @@ function update(dt){
         explosion(t.x, t.y);
         msg = "TRAP DEFUSED! +25"; msgT = 1.2;
       }
+    }
+    for (const e2 of enemies){
+      if (e2.dead || e2.type !== 2) continue;
+      if (b.x > e2.x-6 && b.x < e2.x+50 && b.y > e2.y-14 && b.y < e2.y+56){
+        b.t = 0; e2.hp--; explosion(b.x, b.y, 8);
+        if (e2.hp <= 0){ e2.dead = true; score += 75; msg = "YETI DOWN! +75"; msgT = 1.2; }
+      }
+    }
+    if (boss.active && boss.winT <= 0 && b.x > boss.x-32 && b.x < boss.x+32 && b.y > boss.y-10 && b.y < boss.y+92){
+      b.t = 0; boss.hp--; boss.flash = 0.25; explosion(b.x, b.y, 10);
+      beep(300,0.2,"square",0.2);
+      if (boss.hp <= 0){
+        boss.winT = 2.2; explosion(boss.x, boss.y+40, 26);
+        msg = "PILGRIM DEFEATED! +500 🦃"; msgT = 2.5;
+      }
+    }
+  }
+  // frog tongue: eat bad guys
+  if (tongueT > 0) tongueT -= dt;
+  {
+    const gpf = navigator.getGamepads ? navigator.getGamepads() : [];
+    let tongueFire = false;
+    for (const gp of gpf){ if (gp && gp.buttons[0] && gp.buttons[0].pressed) tongueFire = true; break; }
+    if (P.frog && (keys.KeyX || keys.KeyF || keys.KeyR || tongueFire) && tongueT <= 0){
+      tongueT = 0.3;
+      let ate = false;
+      for (const e2 of enemies){
+        if (e2.dead) continue;
+        if (Math.abs((e2.x+22) - (P.x+P.w/2)) < 140 && Math.abs((e2.y+24) - (P.y+20)) < 70){
+          e2.dead = true; ate = true; score += 75;
+          explosion(e2.x+22, e2.y+24, 8);
+        }
+      }
+      if (boss.active && boss.winT <= 0 && Math.abs(boss.x - (P.x+P.w/2)) < 150){ boss.hp -= 2; boss.flash = 0.25; ate = true;
+        if (boss.hp <= 0){ boss.winT = 2.2; explosion(boss.x, boss.y+40, 26); msg = "PILGRIM DEFEATED! +500 🦃"; msgT = 2.5; } }
+      if (ate){ beep(500,0.12,"sine",0.2); beep(250,0.15,"sine",0.15); msg = "GULP! +75"; msgT = 1.2; }
+      else beep(700,0.08,"sine",0.08);
     }
   }
   bolts = bolts.filter(b => b.t > 0);
@@ -350,6 +409,14 @@ function update(dt){
       c.taken = true; score += 100; beep(880,0.07,"sine"); beep(1320,0.09,"sine");
     }
   }
+  // frog power-up pickups
+  for (const f of frogSpots){
+    if (!f.taken && Math.abs(f.x-(P.x+P.w/2))<34 && Math.abs(f.y-(P.y+P.h/2))<36){
+      f.taken = true; P.frog = true;
+      beep(400,0.12,"triangle",0.2); beep(600,0.14,"triangle",0.2); beep(900,0.2,"triangle",0.2);
+      msg = "TURKEY-FROG! Higher jumps, tongue eats bad guys (fire button) 🐸"; msgT = 4;
+    }
+  }
   // laser pickups
   for (const l of lasers){
     if (!l.taken && Math.abs(l.x-(P.x+P.w/2))<32 && Math.abs(l.y-(P.y+P.h/2))<34){
@@ -374,6 +441,7 @@ function update(dt){
     if (e.x < e.x0-e.r) e.dir = 1;
     if (aabb({x:P.x,y:P.y,w:P.w,h:P.h},{x:e.x,y:e.y,w:44,h:48})) hit(1);
   }
+  if (boss.active && boss.winT <= 0 && aabb({x:P.x,y:P.y,w:P.w,h:P.h},{x:boss.x-30,y:boss.y,w:60,h:90})) hit(2);
   // fell in a gap / water: -3 HP, respawn at last safe ground
   if (P.y > H + 80){
     if (P.onGround) {}
@@ -383,9 +451,24 @@ function update(dt){
     else { P.x = P.lastSafe.x; P.y = P.lastSafe.y - 70; P.vx = 0; P.vy = 0; msg = "SPLASH! -3 HP"; msgT = 1.5; }
   }
   if (P.onGround) P.lastSafe = {x:P.x, y:P.y};
+  // beach boss trigger
+  if (lvl === 2 && !boss.active && P.x > 5300){ boss.active = true; boss.x = P.x + 500; boss.y = 170; boss.hp = boss.maxhp = 8; boss.winT = 0;
+    msg = "PILGRIM ATTACK! Zap him with lasers! 🔫"; msgT = 3; beep(110,0.5,"sawtooth",0.25); }
+  // boss fight
+  if (boss.active){
+    if (P.x < boss.x - 700) P.x = boss.x - 700;
+    if (P.x > boss.x + 700) P.x = boss.x + 700;
+    boss.dir = P.x > boss.x ? 1 : -1;
+    boss.x += boss.dir * boss.s * dt;
+    boss.flash = Math.max(0, boss.flash - dt);
+    if (boss.winT > 0){
+      boss.winT -= dt;
+      if (boss.winT <= 0){ score += 500; startCutscene("cutscene-train-mountain.mp4", 3); return; }
+    }
+  }
   // level complete
   if (P.x > LEVEL_END){
-    if (lvl === 1){ startCutscene(); return; }
+    if (lvl === 1){ startCutscene("cutscene-casino-beach.mp4", 2); return; }
     state = "win"; best = Math.max(best, score + 500);
     beep(660,0.12,"sine"); beep(880,0.12,"sine"); beep(1100,0.2,"sine");
     msg = "GOBBLES ESCAPED! Coin bonus +500";
@@ -408,9 +491,9 @@ function die(){
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 function drawTurkey(x,y,face,walk,t){
   // body
-  ctx.fillStyle="#b5651d"; rr(x,y+8,34,30,12); ctx.fill();
+  ctx.fillStyle=P.frog?"#3fa34d":"#b5651d"; rr(x,y+8,34,30,12); ctx.fill();
   // head
-  ctx.fillStyle="#e07b39"; ctx.beginPath(); ctx.arc(x+(face>0?26:8), y+6, 9, 0, 7); ctx.fill();
+  ctx.fillStyle=P.frog?"#5cb85c":"#e07b39"; ctx.beginPath(); ctx.arc(x+(face>0?26:8), y+6, 9, 0, 7); ctx.fill();
   // beak + wattle
   ctx.fillStyle="#f4a261"; ctx.beginPath();
   ctx.moveTo(x+(face>0?34:0),y+4); ctx.lineTo(x+(face>0?42:-8),y+8); ctx.lineTo(x+(face>0?34:0),y+12); ctx.fill();
@@ -444,6 +527,37 @@ function drawPitboss(e){
   ctx.fillStyle="#ffd166"; ctx.beginPath(); ctx.arc(e.x+16,e.y+20,3,0,7); ctx.fill(); ctx.beginPath(); ctx.arc(e.x+28,e.y+20,3,0,7); ctx.fill();
   ctx.fillStyle="#fff"; ctx.font="bold 14px monospace"; ctx.fillText("§",e.x+18,e.y+40);
 }
+function drawYeti(e,t){
+  ctx.fillStyle="#f5f9ff"; rr(e.x,e.y-4,48,56,14); ctx.fill();
+  ctx.fillStyle="#dfe9f5"; rr(e.x+4,e.y+30,40,22,8); ctx.fill();
+  ctx.fillStyle="#607d8b"; ctx.beginPath(); ctx.arc(e.x+15,e.y+14,4,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(e.x+33,e.y+14,4,0,7); ctx.fill();
+  ctx.fillStyle="#37474f"; ctx.fillRect(e.x+13,e.y+26,22,5);
+  ctx.fillStyle="#f5f9ff";
+  ctx.beginPath(); ctx.arc(e.x-2,e.y+18,9,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(e.x+50,e.y+18,9,0,7); ctx.fill();
+}
+function drawPilgrim(b,t){
+  const fl = b.flash>0 ? "#fff" : null;
+  ctx.fillStyle = fl || "#1a1a22"; rr(b.x-26,b.y+18,52,64,8); ctx.fill(); // coat
+  ctx.fillStyle = fl || "#f1faee"; rr(b.x-10,b.y+14,20,16,4); ctx.fill(); // collar
+  ctx.fillStyle = "#e8b98a"; ctx.beginPath(); ctx.arc(b.x,b.y+8,16,0,7); ctx.fill(); // head
+  ctx.fillStyle = "#2b2b33"; ctx.fillRect(b.x-18,b.y-14,36,14); ctx.fillRect(b.x-24,b.y-2,48,5); // hat
+  ctx.fillStyle = "#ffd166"; ctx.fillRect(b.x-4,b.y+20,8,10); // buckle
+  // pitchfork toward turkey
+  const px = b.x + b.dir*38;
+  ctx.strokeStyle="#8b5a2b"; ctx.lineWidth=5;
+  ctx.beginPath(); ctx.moveTo(px,b.y+70); ctx.lineTo(px,b.y+6); ctx.stroke();
+  ctx.lineWidth=4;
+  ctx.beginPath(); ctx.moveTo(px-10,b.y-8); ctx.lineTo(px-10,b.y+8); ctx.moveTo(px+10,b.y-8); ctx.lineTo(px+10,b.y+8); ctx.moveTo(px-12,b.y-8); ctx.lineTo(px+12,b.y-8); ctx.stroke();
+}
+function drawFrogPickup(x,y){
+  const bob = Math.sin(Date.now()/280+x)*6;
+  ctx.fillStyle="#4caf50"; ctx.beginPath(); ctx.arc(x,y+bob,16,0,7); ctx.fill();
+  ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(x-6,y-8+bob,5,0,7); ctx.fill(); ctx.beginPath(); ctx.arc(x+6,y-8+bob,5,0,7); ctx.fill();
+  ctx.fillStyle="#000"; ctx.beginPath(); ctx.arc(x-6,y-8+bob,2,0,7); ctx.fill(); ctx.beginPath(); ctx.arc(x+6,y-8+bob,2,0,7); ctx.fill();
+  ctx.fillStyle="#2e7d32"; ctx.font="bold 11px monospace"; ctx.fillText("FROG",x-14,y+30+bob);
+}
 function drawSlot(x,y){
   ctx.fillStyle="#212529"; rr(x,y,80,64,6); ctx.fill();
   ctx.fillStyle="#ffd166"; ctx.fillRect(x+6,y+8,68,28);
@@ -463,7 +577,8 @@ function draw(){
   } else {
     const g = ctx.createLinearGradient(0,0,0,H);
     if (lvl===1){ g.addColorStop(0,"#2b1055"); g.addColorStop(1,"#0d0221"); }
-    else { g.addColorStop(0,"#7ec8f7"); g.addColorStop(0.55,"#bfe8ff"); g.addColorStop(1,"#e8d8a8"); }
+    else if (lvl===2){ g.addColorStop(0,"#7ec8f7"); g.addColorStop(0.55,"#bfe8ff"); g.addColorStop(1,"#e8d8a8"); }
+    else { g.addColorStop(0,"#0d1b3a"); g.addColorStop(0.6,"#9fc5e8"); g.addColorStop(1,"#ffffff"); }
     ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
   }
   if (lvl===1){
@@ -509,8 +624,8 @@ function draw(){
   for (const p of plats){
     if (p[0]+p[2] < camX-50 || p[0] > camX+W+50) continue;
     if (p[4]===0){
-      ctx.fillStyle = lvl===1 ? "#6d4c3d" : "#d9b877"; ctx.fillRect(p[0],p[1],p[2],p[3]);
-      ctx.fillStyle = lvl===1 ? "#8d6e63" : "#f0d9a8"; ctx.fillRect(p[0],p[1],p[2],6);
+      ctx.fillStyle = lvl===1 ? "#6d4c3d" : (lvl===2 ? "#d9b877" : "#eef4fb"); ctx.fillRect(p[0],p[1],p[2],p[3]);
+      ctx.fillStyle = lvl===1 ? "#8d6e63" : (lvl===2 ? "#f0d9a8" : "#ffffff"); ctx.fillRect(p[0],p[1],p[2],6);
       if (lvl===2){ ctx.fillStyle="#c9a86a"; for(let i=0;i<p[2];i+=26) ctx.fillRect(p[0]+i,p[1]+14+(i%3)*7,10,3); }
     }
     else if (p[4]===1){ ctx.fillStyle=lvl===1?"#e63946":"#ff8fab"; ctx.fillRect(p[0],p[1],p[2],p[3]);
@@ -556,13 +671,18 @@ function draw(){
   ctx.fillStyle="#00f5d4"; rr(LEVEL_END+40,140,80,120,8); ctx.fill();
   ctx.fillStyle="#000"; ctx.font="bold 16px monospace"; ctx.fillText("EXIT", LEVEL_END+52, 205);
 
-  for (const e of enemies){ if (e.dead) continue; e.type===0?drawChef(e):drawPitboss(e); }
+  for (const e of enemies){ if (e.dead) continue; e.type===0?drawChef(e):e.type===1?drawPitboss(e):drawYeti(e); }
+  if (frogSpots) for (const f of frogSpots){
+    if (f.taken || f.x < camX-60 || f.x > camX+W+60) continue;
+    drawFrogPickup(f.x, f.y);
+  }
   // laser bolts
   for (const b of bolts){
     ctx.fillStyle="#00f5d4"; ctx.fillRect(b.x-14,b.y-3,28,6);
     ctx.fillStyle="#fff"; ctx.fillRect(b.x-6,b.y-1.5,12,3);
   }
   drawTurkey(P.x,P.y,P.face,P.onGround&&Math.abs(P.vx)>10,Date.now()/1000);
+  if (boss.active) drawPilgrim(boss);
   if (thrustOsc){
     const fl = 14+Math.random()*16;
     ctx.fillStyle="#ff6b00"; ctx.beginPath(); ctx.moveTo(P.x+6,P.y+44); ctx.lineTo(P.x+17,P.y+44+fl); ctx.lineTo(P.x+28,P.y+44); ctx.fill();
@@ -571,6 +691,18 @@ function draw(){
 
   ctx.restore();
 
+  // boss hp bar
+  if (boss.active){
+    ctx.fillStyle="rgba(0,0,0,0.5)"; ctx.fillRect(W/2-160,16,320,20);
+    ctx.fillStyle = boss.winT>0 ? "#00f5d4" : "#ff5a5a";
+    ctx.fillRect(W/2-157,19,314*Math.max(0,boss.hp)/boss.maxhp,14);
+    ctx.fillStyle="#fff"; ctx.font="bold 13px monospace"; ctx.fillText("PILGRIM",W/2-30,31);
+  }
+  // frog tongue
+  if (tongueT > 0 && P.frog){
+    ctx.strokeStyle="#ff7bac"; ctx.lineWidth=6;
+    ctx.beginPath(); ctx.moveTo(P.x+P.w/2,P.y+16); ctx.lineTo(P.x+P.w/2+P.face*(110*(1-tongueT/0.3)),P.y+16); ctx.stroke();
+  }
   // explosion particles
   for (const pt of particles){
     ctx.globalAlpha = Math.max(0, pt.t*1.6);
@@ -595,7 +727,7 @@ function draw(){
   if (state==="win"){
     ctx.fillStyle="rgba(0,40,0,0.6)"; ctx.fillRect(0,0,W,H);
     ctx.fillStyle="#00f5d4"; ctx.font="bold 36px monospace"; ctx.fillText("HAPPY THANKSGIVING!",W/2-220,H/2-30);
-    ctx.fillStyle="#fff"; ctx.font="20px monospace"; ctx.fillText("Gobbles made it to the arcade 🕹️ Score: "+(score+500),W/2-230,H/2+10);
+    ctx.fillStyle="#fff"; ctx.font="20px monospace"; ctx.fillText("Gobbles conquered casino, beach AND mountains 🕹️ Score: "+(score+500),W/2-230,H/2+10);
     ctx.fillText("press A (any button) to play again",W/2-160,H/2+45);
   }
   if (msgT > 0 && state === "play" && !paused){
@@ -610,9 +742,11 @@ function draw(){
 }
 
 // --- cutscene between levels ---
-let cutPlaying = false;
-function startCutscene(){
+let cutPlaying = false, cutNext = 2;
+const LEVEL_MSG = {2:"WELCOME TO THE BEACH! Watch for booby traps 💣", 3:"THE MOUNTAINS! Grab the 🐸 to become TURKEY-FROG 🐸"};
+function startCutscene(src, next){
   state = "cut"; thrustOff();
+  cutNext = next;
   const v = document.getElementById("cutv");
   const box = document.getElementById("cut");
   const skip = document.getElementById("cutSkip");
@@ -620,7 +754,7 @@ function startCutscene(){
   cutPlaying = true;
   v.onended = endCutscene;
   v.onerror = endCutscene;
-  v.src = "cutscene-casino-beach.mp4";
+  v.src = src;
   v.play().catch(endCutscene);
 }
 function endCutscene(){
@@ -628,9 +762,9 @@ function endCutscene(){
   cutPlaying = false;
   document.getElementById("cut").style.display = "none";
   document.getElementById("cutSkip").style.display = "none";
-  loadLevel(2, true);
+  loadLevel(cutNext, true);
   state = "play";
-  msg = "WELCOME TO THE BEACH! Watch for booby traps 💣"; msgT = 3;
+  msg = LEVEL_MSG[cutNext] || ""; msgT = 3;
 }
 document.getElementById("cutSkip").addEventListener("click", endCutscene);
 
