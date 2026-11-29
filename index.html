@@ -61,6 +61,49 @@ function beep(freq, dur=0.08, type="square", vol=0.15){
   } catch(e){}
 }
 
+// --- rocket boost + thrust sound + background music ---
+let thrustOsc = null;
+function thrustOn(){
+  if (muted || thrustOsc) return;
+  try {
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    thrustOsc = actx.createOscillator();
+    thrustOsc.type = "sawtooth"; thrustOsc.frequency.value = 85;
+    const g = actx.createGain(); g.gain.value = 0.09;
+    const lfo = actx.createOscillator(); lfo.frequency.value = 22;
+    const lg = actx.createGain(); lg.gain.value = 30;
+    lfo.connect(lg); lg.connect(thrustOsc.frequency);
+    thrustOsc.connect(g); g.connect(actx.destination);
+    thrustOsc.start(); lfo.start();
+    thrustOsc._lfo = lfo;
+  } catch(e){}
+}
+function thrustOff(){
+  if (thrustOsc){ try{ thrustOsc._lfo.stop(); thrustOsc.stop(); }catch(e){} thrustOsc = null; }
+}
+function playTone(freq, dur, type, vol){
+  if (muted) return;
+  try {
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur);
+  } catch(e){}
+}
+const BASS = [98, 98, 131, 117], LEAD = [392, 523, 659, 784];
+let mStep = 0;
+setInterval(() => {
+  if (muted || state === "dead") return;
+  if (mStep % 4 === 0) playTone(BASS[(mStep/4) % 4], 0.24, "triangle", 0.05);
+  if (mStep % 8 === 2) playTone(LEAD[(mStep/2|0) % 4], 0.12, "square", 0.025);
+  if (mStep % 8 === 6) playTone(LEAD[(mStep/2+2|0) % 4], 0.1, "square", 0.03);
+  mStep = (mStep + 1) % 16;
+}, 270);
+
 // --- input ---
 const keys = {};
 addEventListener("keydown", e => {
@@ -117,6 +160,9 @@ let coins = [];
 for (const c of [[600,340],[900,270],[1230,240],[1500,440],[1720,440],[2120,310],[2420,260],[2720,300],[3120,440],[3300,440],[3560,420],[3860,370],[4100,440],[4760,360],[4920,280],[5080,200],[5400,200],[5600,200],[5760,140]])
   coins.push({x:c[0],y:c[1],taken:false});
 
+// rocket boosters [x,y,taken] — land on one to fill 10s of boost fuel
+let rockets = [[1050,300],[2400,240],[3560,300],[4900,180],[5450,160]].map(r => ({x:r[0], y:r[1], taken:false}));
+
 // enemies [x,y,range,speed,type] type: chef(red) walks+turns, pitboss(purple) faster
 let enemies = [
   {x:1250,y:452,r:260,s:110,type:0},
@@ -133,7 +179,9 @@ let camX = 0, state = "play", score = 0, deaths = 0, best = 0;
 let msg = "", msgT = 0;
 
 function reset(){
-  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1});
+  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1,fuel:0});
+  rockets.forEach(r => r.taken = false);
+  thrustOff();
   camX = 0; state = "play";
   coins.forEach(c => c.taken = false);
   enemies.forEach(e => {e.x = e.x0; e.dir = 1;});
@@ -175,6 +223,13 @@ function update(dt){
   }
   P.jumpHeld = jumping;
 
+  // rocket boost: hold jump while fuel lasts to fly
+  if (jumping && P.fuel > 0){
+    P.vy = Math.max(P.vy - 3000*dt, -620);
+    P.fuel -= dt;
+    thrustOn();
+  } else if (thrustOsc) thrustOff();
+
   P.vy += GRAV*dt;
   P.x += P.vx*dt; P.y += P.vy*dt;
 
@@ -205,6 +260,14 @@ function update(dt){
       c.taken = true; score += 100; beep(880,0.07,"sine"); beep(1320,0.09,"sine");
     }
   }
+  // rocket pickups
+  for (const r of rockets){
+    if (!r.taken && Math.abs(r.x-(P.x+P.w/2))<32 && Math.abs(r.y-(P.y+P.h/2))<34){
+      r.taken = true; P.fuel = 10;
+      beep(300,0.12,"square"); beep(500,0.14,"square"); beep(800,0.2,"sawtooth");
+      msg = "ROCKET BOOSTER! Hold jump to fly 🚀"; msgT = 3;
+    }
+  }
   // enemies
   for (const e of enemies){
     e.x += e.dir*e.s*dt;
@@ -226,7 +289,7 @@ function update(dt){
 }
 
 function die(){
-  state = "dead"; deaths++;
+  state = "dead"; deaths++; thrustOff();
   beep(200,0.3,"sawtooth",0.2); beep(150,0.4,"sawtooth",0.2);
   msg = "GOBBLED! Press R to try again";
 }
@@ -321,12 +384,28 @@ function draw(){
     ctx.fillStyle="#ffd166"; ctx.beginPath(); ctx.arc(c.x,c.y+bob,9,0,7); ctx.fill();
     ctx.fillStyle="#b8860b"; ctx.font="bold 10px monospace"; ctx.fillText("$",c.x-3,c.y+bob+4);
   }
+  // rocket pickups
+  for (const r of rockets){
+    if (r.taken || r.x < camX-60 || r.x > camX+W+60) continue;
+    const bob = Math.sin(Date.now()/250+r.x)*6;
+    const ry = r.y+bob;
+    ctx.fillStyle="#e63946"; rr(r.x-8,ry-16,16,26,6); ctx.fill();
+    ctx.fillStyle="#f1faee"; ctx.fillRect(r.x-8,ry-4,16,8);
+    ctx.beginPath(); ctx.moveTo(r.x-8,ry+10); ctx.lineTo(r.x,ry+20); ctx.lineTo(r.x+8,ry+10); ctx.fill();
+    ctx.fillStyle="#ffd166"; ctx.beginPath(); ctx.arc(r.x,ry-16,6,0,7); ctx.fill();
+    ctx.fillStyle="#ff6b00"; ctx.beginPath(); ctx.moveTo(r.x-6,ry+20); ctx.lineTo(r.x,ry+30+Math.random()*6); ctx.lineTo(r.x+6,ry+20); ctx.fill();
+  }
   // finish door
   ctx.fillStyle="#00f5d4"; rr(LEVEL_END+40,140,80,120,8); ctx.fill();
   ctx.fillStyle="#000"; ctx.font="bold 16px monospace"; ctx.fillText("EXIT", LEVEL_END+52, 205);
 
   for (const e of enemies) e.type===0?drawChef(e):drawPitboss(e);
   drawTurkey(P.x,P.y,P.face,P.onGround&&Math.abs(P.vx)>10,Date.now()/1000);
+  if (thrustOsc){
+    const fl = 14+Math.random()*16;
+    ctx.fillStyle="#ff6b00"; ctx.beginPath(); ctx.moveTo(P.x+6,P.y+44); ctx.lineTo(P.x+17,P.y+44+fl); ctx.lineTo(P.x+28,P.y+44); ctx.fill();
+    ctx.fillStyle="#ffd166"; ctx.beginPath(); ctx.moveTo(P.x+10,P.y+44); ctx.lineTo(P.x+17,P.y+44+fl*0.6); ctx.lineTo(P.x+24,P.y+44); ctx.fill();
+  }
 
   ctx.restore();
 
@@ -337,7 +416,7 @@ function draw(){
     for (const gp of pads) if (gp) { gpName = "   🎮 " + gp.id.slice(0,24); break; }
   } catch(e){}
   document.getElementById("hud").textContent =
-    "🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"") + gpName;
+    "🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"") + (P.fuel>0?"   🚀 "+P.fuel.toFixed(1)+"s":"") + gpName;
   if (state==="dead"){
     ctx.fillStyle="rgba(0,0,0,0.6)"; ctx.fillRect(0,0,W,H);
     ctx.fillStyle="#ff6b6b"; ctx.font="bold 40px monospace"; ctx.fillText("GOBBLED!",W/2-120,H/2-20);
@@ -349,6 +428,11 @@ function draw(){
     ctx.fillStyle="#00f5d4"; ctx.font="bold 36px monospace"; ctx.fillText("HAPPY THANKSGIVING!",W/2-220,H/2-30);
     ctx.fillStyle="#fff"; ctx.font="20px monospace"; ctx.fillText("Gobbles made it to the arcade 🕹️ Score: "+(score+500),W/2-230,H/2+10);
     ctx.fillText("Press R to play again",W/2-110,H/2+45);
+  }
+  if (msgT > 0 && state === "play" && !paused){
+    msgT -= 0.016;
+    ctx.fillStyle="rgba(0,0,0,0.45)"; rr(W/2-msg.length*6-20,H-70,msg.length*12+40,40,10); ctx.fill();
+    ctx.fillStyle="#00f5d4"; ctx.font="bold 20px monospace"; ctx.fillText(msg, W/2-msg.length*6, H-43);
   }
   if (paused){
     ctx.fillStyle="rgba(0,0,0,0.5)"; ctx.fillRect(0,0,W,H);
