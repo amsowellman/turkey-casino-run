@@ -198,6 +198,25 @@ const LEVELS = {
   rockets:[[1900,240],[4600,200]],
   traps:[[200,484],[330,484],[700,484],[980,484],[1200,286],[1450,484],[1650,484],[2100,484],[2280,484],[2700,484],[2980,484],[3120,426],[3450,484],[3900,484],[4150,484],[5200,246]],
   enemies:[{x:800,y:452,r:200,s:120,type:0},{x:1650,y:452,r:240,s:140,type:1},{x:2600,y:452,r:220,s:120,type:0},{x:3400,y:452,r:260,s:150,type:1},{x:3950,y:452,r:240,s:130,type:0},{x:5200,y:212,r:300,s:160,type:1}],
+ },
+ 3: { name:"MOUNTAINS", end:5500,
+  plats:[
+   [0,500,420,40,0],[560,500,360,40,0],[1060,470,140,24,1],[1320,500,340,40,0],
+   [1780,430,140,24,1],[2040,500,300,40,0],[2460,460,130,24,0],[2700,500,320,40,0],
+   [3140,430,130,24,1],[3380,500,300,40,0],[3800,460,140,24,1],[4060,500,340,40,0],
+   [4520,430,140,24,1],[4780,340,140,24,1],[5040,260,520,40,0],
+  ],
+  coins:[[700,340],[950,440],[1120,410],[1420,440],[1850,370],[2150,440],[2500,400],[2800,440],[3220,370],[3480,440],[3880,400],[4180,440],[4580,370],[4860,280],[5200,200],[5400,200]],
+  lasers:[],
+  rockets:[[1600,300],[4300,300]],
+  traps:[],
+  enemies:[
+   {x:900,y:452,r:200,s:90,type:2,hp:2},{x:1500,y:452,r:220,s:110,type:2,hp:2},
+   {x:2200,y:452,r:200,s:100,type:2,hp:2},{x:2900,y:452,r:240,s:120,type:2,hp:2},
+   {x:3600,y:452,r:220,s:110,type:2,hp:2},{x:4200,y:452,r:240,s:130,type:2,hp:2},
+   {x:5300,y:212,r:280,s:140,type:2,hp:2},
+  ],
+  frog:[[3000,300],[4640,240]],
  }
 };
 let plats=[], coins=[], enemies=[], rockets=[], lasers=[], traps=[];
@@ -218,7 +237,9 @@ let tongueT = 0, frogSpots = [];
 let msg = "", msgT = 0;
 
 function loadLevel(n, keepHP){
-  lvl = n; const L = LEVELS[n];
+  const L = LEVELS[n];
+  if (!L){ console.error("missing level", n); return; }
+  lvl = n;
   plats = L.plats; LEVEL_END = L.end;
   coins = L.coins.map(c => ({x:c[0],y:c[1],taken:false}));
   lasers = L.lasers.map(l => ({x:l[0],y:l[1],taken:false}));
@@ -621,7 +642,7 @@ function draw(){
       if (lvl===1 && i<8){ // chandelier
         ctx.fillStyle="#ffd166"; ctx.beginPath(); ctx.arc(dx,60,10,0,7); ctx.fill();
         ctx.strokeStyle="#ffd166"; ctx.beginPath(); ctx.moveTo(dx,0); ctx.lineTo(dx,50); ctx.stroke();
-      } else { // arcade sign
+      } else if (lvl===1) { // arcade sign
         ctx.fillStyle="#00f5d4"; ctx.font="bold 26px monospace";
         ctx.fillText("ARCADE", dx, 100);
         ctx.fillStyle="#f72585"; ctx.fillText("★ ★ ★", dx+8, 130);
