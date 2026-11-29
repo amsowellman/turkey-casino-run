@@ -25,7 +25,7 @@
   <canvas id="game" width="960" height="540"></canvas>
   <div id="hud"></div>
 </div>
-<div id="hint"><span id="keysHint">Arrows / A-D move &nbsp;•&nbsp; Space / W / Up = jump (double-jump!) &nbsp;•&nbsp; P = pause &nbsp;•&nbsp; M = mute</span><span id="touchHint">Use the buttons to move &amp; jump (double-jump!) • tap screen to retry</span></div>
+<div id="hint"><span id="keysHint">Arrows / A-D / gamepad move &nbsp;•&nbsp; Space / W / Up / A = jump (double-jump!) &nbsp;•&nbsp; P / Start = pause &nbsp;•&nbsp; M = mute</span><span id="touchHint">Use the buttons to move &amp; jump (double-jump!) • tap screen to retry</span></div>
 <div id="rotate">🔄 Rotate to landscape for the full casino 🦃</div>
 <div id="pad">
   <div class="grp">
@@ -148,15 +148,35 @@ function update(dt){
   let mx = 0;
   if (keys.ArrowLeft||keys.KeyA) mx -= 1;
   if (keys.ArrowRight||keys.KeyD) mx += 1;
+  // gamepad input
+  let gpJump = false;
+  try {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads){
+      if (!gp) continue;
+      const ax = gp.axes[0] || 0;
+      if (ax < -0.3) mx = -1; else if (ax > 0.3) mx = 1;
+      if (gp.buttons[14] && gp.buttons[14].pressed) mx = -1; // d-pad left
+      if (gp.buttons[15] && gp.buttons[15].pressed) mx = 1;  // d-pad right
+      gpJump = !!(gp.buttons[0] && gp.buttons[0].pressed) || !!(gp.buttons[1] && gp.buttons[1].pressed) || !!(gp.buttons[12] && gp.buttons[12].pressed);
+      const start = gp.buttons[9] && gp.buttons[9].pressed;
+      if (start && !P.gpStart) paused = !paused;
+      P.gpStart = start;
+      const aBtn = !!(gp.buttons[0] && gp.buttons[0].pressed);
+      if ((state==="dead"||state==="win") && aBtn && !P.gpA) reset();
+      P.gpA = aBtn;
+      break;
+    }
+  } catch(e){}
   P.vx = mx*MOVE;
   if (mx) { P.face = mx; P.anim += dt*10; }
-  const jumpKey = keys.Space||keys.ArrowUp||keys.KeyW;
-  if (jumpKey && !P.jumpHeld && P.jumps < 2){
+  const jumping = (keys.Space||keys.ArrowUp||keys.KeyW) || gpJump;
+  if (jumping && !P.jumpHeld && P.jumps < 2){
     P.vy = -(P.jumps===0 ? JUMP : DJUMP);
     P.jumps++;
     beep(P.jumps===1?520:640,0.09,"square");
   }
-  P.jumpHeld = jumpKey;
+  P.jumpHeld = jumping;
 
   P.vy += GRAV*dt;
   P.x += P.vx*dt; P.y += P.vy*dt;
