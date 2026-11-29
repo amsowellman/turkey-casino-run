@@ -459,12 +459,13 @@ function update(dt){
     if (under) P.lastSafe = {x:P.x, y:P.y};
   }
   // beach boss trigger
-  if (lvl === 2 && !boss.active && P.x > 5300){ boss.active = true; boss.x = P.x + 500; boss.y = 170; boss.hp = boss.maxhp = 8; boss.winT = 0;
+  if (lvl === 2 && !boss.active && P.x > 5300){ boss.active = true; boss.x = Math.min(P.x + 320, 5460); boss.y = 170; boss.hp = boss.maxhp = 8; boss.winT = 0;
     msg = "PILGRIM ATTACK! Zap him with lasers! 🔫"; msgT = 3; beep(110,0.5,"sawtooth",0.25); }
   // boss fight
   if (boss.active){
-    if (P.x < boss.x - 700) P.x = boss.x - 700;
-    if (P.x > boss.x + 700) P.x = boss.x + 700;
+    // arena locked to the beach-bar platform
+    if (P.x < 5100) P.x = 5100;
+    if (P.x > 5530) P.x = 5530;
     boss.dir = P.x > boss.x ? 1 : -1;
     boss.x += boss.dir * boss.s * dt;
     boss.flash = Math.max(0, boss.flash - dt);
@@ -473,8 +474,8 @@ function update(dt){
       if (boss.winT <= 0){ score += 500; startCutscene("cutscene-train-mountain.mp4", 3); return; }
     }
   }
-  // level complete
-  if (P.x > LEVEL_END){
+  // level complete (never during the boss fight)
+  if (!boss.active && P.x > LEVEL_END){
     if (lvl === 1){ startCutscene("cutscene-casino-beach.mp4", 2); return; }
     state = "win"; best = Math.max(best, score + 500);
     beep(660,0.12,"sine"); beep(880,0.12,"sine"); beep(1100,0.2,"sine");
