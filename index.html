@@ -160,6 +160,11 @@ let coins = [];
 for (const c of [[600,340],[900,270],[1230,240],[1500,440],[1720,440],[2120,310],[2420,260],[2720,300],[3120,440],[3300,440],[3560,420],[3860,370],[4100,440],[4760,360],[4920,280],[5080,200],[5400,200],[5600,200],[5760,140]])
   coins.push({x:c[0],y:c[1],taken:false});
 
+// laser pickups + shots
+let lasers = [[2350,200],[4550,240]].map(l => ({x:l[0], y:l[1], taken:false}));
+let bolts = []; // live laser bolts
+let fireCd = 0;
+
 // rocket boosters [x,y,taken] — land on one to fill 10s of boost fuel
 let rockets = [[1050,300],[2400,240],[3560,300],[4900,180],[5450,160]].map(r => ({x:r[0], y:r[1], taken:false}));
 
@@ -179,12 +184,13 @@ let camX = 0, state = "play", score = 0, deaths = 0, best = 0;
 let msg = "", msgT = 0;
 
 function reset(){
-  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1,fuel:0});
+  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1,fuel:0,ammo:0});
   rockets.forEach(r => r.taken = false);
-  thrustOff();
+  lasers.forEach(l => l.taken = false);
+  bolts = []; thrustOff();
   camX = 0; state = "play";
   coins.forEach(c => c.taken = false);
-  enemies.forEach(e => {e.x = e.x0; e.dir = 1;});
+  enemies.forEach(e => {e.x = e.x0; e.dir = 1; e.dead = false;});
   score = 0;
 }
 
@@ -223,6 +229,37 @@ function update(dt){
   }
   P.jumpHeld = jumping;
 
+  fireCd -= dt;
+  // laser fire: keyboard X/F, or X/Y/shoulders/triggers on gamepad
+  let fire = keys.KeyX || keys.KeyF;
+  try {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads){
+      if (!gp) continue;
+      if (gp.buttons[2]&&gp.buttons[2].pressed || gp.buttons[3]&&gp.buttons[3].pressed ||
+          gp.buttons[4]&&gp.buttons[4].pressed || gp.buttons[5]&&gp.buttons[5].pressed ||
+          gp.buttons[6]&&gp.buttons[6].pressed || gp.buttons[7]&&gp.buttons[7].pressed) fire = true;
+      break;
+    }
+  } catch(e){}
+  if (fire && P.ammo > 0 && fireCd <= 0){
+    fireCd = 0.16; P.ammo--;
+    bolts.push({x:P.x+P.w/2+P.face*30, y:P.y+10, vx:P.face*950, t:1.6});
+    beep(1400,0.06,"square",0.1); beep(700,0.04,"sawtooth",0.06);
+  }
+  for (const b of bolts){
+    b.x += b.vx*dt; b.t -= dt;
+    for (const e of enemies){
+      if (e.dead) continue;
+      if (b.x > e.x-6 && b.x < e.x+50 && b.y > e.y-14 && b.y < e.y+50){
+        e.dead = true; b.t = 0; score += 50;
+        beep(200,0.25,"sawtooth",0.18); beep(90,0.35,"sawtooth",0.15);
+        msg = "BULLSEYE! +50"; msgT = 1.2;
+      }
+    }
+  }
+  bolts = bolts.filter(b => b.t > 0);
+
   // rocket boost: hold jump while fuel lasts to fly
   if (jumping && P.fuel > 0){
     P.vy = Math.max(P.vy - 3000*dt, -620);
@@ -232,6 +269,8 @@ function update(dt){
 
   P.vy += GRAV*dt;
   P.x += P.vx*dt; P.y += P.vy*dt;
+  // ceiling: no escaping the top of the screen
+  if (P.y < 6){ P.y = 6; if (P.vy < 0) P.vy = 0; }
 
   // collisions
   P.onGround = false;
@@ -260,6 +299,14 @@ function update(dt){
       c.taken = true; score += 100; beep(880,0.07,"sine"); beep(1320,0.09,"sine");
     }
   }
+  // laser pickups
+  for (const l of lasers){
+    if (!l.taken && Math.abs(l.x-(P.x+P.w/2))<32 && Math.abs(l.y-(P.y+P.h/2))<34){
+      l.taken = true; P.ammo = 20;
+      beep(600,0.1,"square"); beep(900,0.1,"square"); beep(1400,0.18,"sine");
+      msg = "TURKEY LASERS! X / shoulder buttons to fire 🔫"; msgT = 3;
+    }
+  }
   // rocket pickups
   for (const r of rockets){
     if (!r.taken && Math.abs(r.x-(P.x+P.w/2))<32 && Math.abs(r.y-(P.y+P.h/2))<34){
@@ -270,6 +317,7 @@ function update(dt){
   }
   // enemies
   for (const e of enemies){
+    if (e.dead) continue;
     e.x += e.dir*e.s*dt;
     if (e.x > e.x0+e.r) e.dir = -1;
     if (e.x < e.x0-e.r) e.dir = 1;
@@ -384,6 +432,14 @@ function draw(){
     ctx.fillStyle="#ffd166"; ctx.beginPath(); ctx.arc(c.x,c.y+bob,9,0,7); ctx.fill();
     ctx.fillStyle="#b8860b"; ctx.font="bold 10px monospace"; ctx.fillText("$",c.x-3,c.y+bob+4);
   }
+  // laser pickups
+  for (const l of lasers){
+    if (l.taken || l.x < camX-60 || l.x > camX+W+60) continue;
+    const bob2 = Math.sin(Date.now()/300+l.x)*6;
+    ctx.fillStyle="#00f5d4"; rr(l.x-16,l.y-10+bob2,32,14,4); ctx.fill();
+    ctx.fillStyle="#fff"; ctx.fillRect(l.x-10,l.y-6+bob2,20,6);
+    ctx.fillStyle="#f72585"; ctx.font="bold 11px monospace"; ctx.fillText("20",l.x-6,l.y+16+bob2);
+  }
   // rocket pickups
   for (const r of rockets){
     if (r.taken || r.x < camX-60 || r.x > camX+W+60) continue;
@@ -399,7 +455,12 @@ function draw(){
   ctx.fillStyle="#00f5d4"; rr(LEVEL_END+40,140,80,120,8); ctx.fill();
   ctx.fillStyle="#000"; ctx.font="bold 16px monospace"; ctx.fillText("EXIT", LEVEL_END+52, 205);
 
-  for (const e of enemies) e.type===0?drawChef(e):drawPitboss(e);
+  for (const e of enemies){ if (e.dead) continue; e.type===0?drawChef(e):drawPitboss(e); }
+  // laser bolts
+  for (const b of bolts){
+    ctx.fillStyle="#00f5d4"; ctx.fillRect(b.x-14,b.y-3,28,6);
+    ctx.fillStyle="#fff"; ctx.fillRect(b.x-6,b.y-1.5,12,3);
+  }
   drawTurkey(P.x,P.y,P.face,P.onGround&&Math.abs(P.vx)>10,Date.now()/1000);
   if (thrustOsc){
     const fl = 14+Math.random()*16;
@@ -416,18 +477,18 @@ function draw(){
     for (const gp of pads) if (gp) { gpName = "   🎮 " + gp.id.slice(0,24); break; }
   } catch(e){}
   document.getElementById("hud").textContent =
-    "🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"") + (P.fuel>0?"   🚀 "+P.fuel.toFixed(1)+"s":"") + gpName;
+    "🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"") + (P.fuel>0?"   🚀 "+P.fuel.toFixed(1)+"s":"") + (P.ammo>0?"   🔫 "+P.ammo:"") + gpName;
   if (state==="dead"){
     ctx.fillStyle="rgba(0,0,0,0.6)"; ctx.fillRect(0,0,W,H);
     ctx.fillStyle="#ff6b6b"; ctx.font="bold 40px monospace"; ctx.fillText("GOBBLED!",W/2-120,H/2-20);
     ctx.fillStyle="#fff"; ctx.font="20px monospace"; ctx.fillText(msg,W/2-msg.length*5.5,H/2+20);
-    ctx.fillStyle="#f4a261"; ctx.font="16px monospace"; ctx.fillText("press any button to retry",W/2-115,H/2+55);
+    ctx.fillStyle="#f4a261"; ctx.font="16px monospace"; ctx.fillText("press A (any button) to continue",W/2-150,H/2+58);
   }
   if (state==="win"){
     ctx.fillStyle="rgba(0,40,0,0.6)"; ctx.fillRect(0,0,W,H);
     ctx.fillStyle="#00f5d4"; ctx.font="bold 36px monospace"; ctx.fillText("HAPPY THANKSGIVING!",W/2-220,H/2-30);
     ctx.fillStyle="#fff"; ctx.font="20px monospace"; ctx.fillText("Gobbles made it to the arcade 🕹️ Score: "+(score+500),W/2-230,H/2+10);
-    ctx.fillText("Press R to play again",W/2-110,H/2+45);
+    ctx.fillText("press A (any button) to play again",W/2-160,H/2+45);
   }
   if (msgT > 0 && state === "play" && !paused){
     msgT -= 0.016;
