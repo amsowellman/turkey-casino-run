@@ -334,8 +334,13 @@ function draw(){
   ctx.restore();
 
   // HUD
+  let gpName = "";
+  try {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads) if (gp) { gpName = "   🎮 " + gp.id.slice(0,24); break; }
+  } catch(e){}
   document.getElementById("hud").textContent =
-    "🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"");
+    "🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"") + gpName;
   if (state==="dead"){
     ctx.fillStyle="rgba(0,0,0,0.6)"; ctx.fillRect(0,0,W,H);
     ctx.fillStyle="#ff6b6b"; ctx.font="bold 40px monospace"; ctx.fillText("GOBBLED!",W/2-120,H/2-20);
