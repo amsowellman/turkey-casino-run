@@ -162,9 +162,6 @@ function update(dt){
       const start = gp.buttons[9] && gp.buttons[9].pressed;
       if (start && !P.gpStart) paused = !paused;
       P.gpStart = start;
-      const aBtn = !!(gp.buttons[0] && gp.buttons[0].pressed);
-      if ((state==="dead"||state==="win") && aBtn && !P.gpA) reset();
-      P.gpA = aBtn;
       break;
     }
   } catch(e){}
@@ -345,7 +342,7 @@ function draw(){
     ctx.fillStyle="rgba(0,0,0,0.6)"; ctx.fillRect(0,0,W,H);
     ctx.fillStyle="#ff6b6b"; ctx.font="bold 40px monospace"; ctx.fillText("GOBBLED!",W/2-120,H/2-20);
     ctx.fillStyle="#fff"; ctx.font="20px monospace"; ctx.fillText(msg,W/2-msg.length*5.5,H/2+20);
-    ctx.fillStyle="#f4a261"; ctx.font="16px monospace"; ctx.fillText("tap / press R to retry",W/2-100,H/2+55);
+    ctx.fillStyle="#f4a261"; ctx.font="16px monospace"; ctx.fillText("press any button to retry",W/2-115,H/2+55);
   }
   if (state==="win"){
     ctx.fillStyle="rgba(0,40,0,0.6)"; ctx.fillRect(0,0,W,H);
@@ -359,10 +356,24 @@ function draw(){
   }
 }
 
+// gamepad meta (restart/pause) — must run even when dead/won
+function gpMeta(){
+  try {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads){
+      if (!gp) continue;
+      const pressed = gp.buttons.some ? gp.buttons.some(b => b.pressed) : false;
+      if ((state==="dead"||state==="win") && pressed && !P.gpAny) reset();
+      P.gpAny = pressed;
+      break;
+    }
+  } catch(e){}
+}
 let last = Date.now();
 function loop(){
   const now = Date.now();
   const dt = Math.min(0.033,(now-last)/1000); last = now;
+  gpMeta();
   update(dt); draw();
   requestAnimationFrame(loop);
 }
