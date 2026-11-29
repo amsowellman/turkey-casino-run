@@ -14,6 +14,9 @@
   #pad .grp{display:flex;gap:3vw;pointer-events:auto;}
   .btn{width:16vw;max-width:88px;height:16vw;max-height:88px;border-radius:50%;background:rgba(178,58,72,.55);border:2px solid rgba(255,209,102,.8);color:#ffd166;font-size:min(9vw,44px);display:flex;align-items:center;justify-content:center;touch-action:none;-webkit-tap-highlight-color:transparent;}
   .btn:active{background:rgba(255,209,102,.55);}
+  #cut{display:none;position:fixed;inset:0;background:#000;z-index:20;}
+  #cut video{width:100%;height:100%;object-fit:contain;}
+  #cutSkip{position:fixed;bottom:26px;right:26px;z-index:21;display:none;font-size:16px;padding:8px 20px;border-radius:999px;border:1px solid #fff6;background:rgba(0,0,0,.45);color:#fff;cursor:pointer;}
   #rotate{display:none;position:fixed;inset:0;background:rgba(13,2,33,.92);z-index:10;color:#ffd166;font-size:18px;text-align:center;padding-top:40vh;letter-spacing:1px;}
   @media (orientation:portrait) and (pointer:coarse){ #rotate{display:block;} }
   @media (pointer:coarse){ #pad{display:flex;} #keysHint{display:none;} #touchHint{display:inline;} }
@@ -27,6 +30,8 @@
 </div>
 <div id="hint"><span id="keysHint">Arrows / A-D / gamepad move &nbsp;•&nbsp; Space / W / Up / A = jump (double-jump!) &nbsp;•&nbsp; P / Start = pause &nbsp;•&nbsp; M = mute</span><span id="touchHint">Use the buttons to move &amp; jump (double-jump!) • tap screen to retry</span></div>
 <div id="rotate">🔄 Rotate to landscape for the full casino 🦃</div>
+<div id="cut"><video id="cutv" playsinline></video></div>
+<button id="cutSkip">Skip ▶</button>
 <div id="pad">
   <div class="grp">
     <div class="btn" id="bL">◀</div><div class="btn" id="bR">▶</div>
@@ -94,13 +99,17 @@ function playTone(freq, dur, type, vol){
     o.start(); o.stop(actx.currentTime + dur);
   } catch(e){}
 }
-const BASS = [98, 98, 131, 117], LEAD = [392, 523, 659, 784];
+const MUSIC = {
+  1: { b:[98,98,131,117], l:[392,523,659,784], s:270 },     // jazzy casino swing
+  2: { b:[131,165,175,131], l:[523,659,784,880], s:230 }    // bright beach calypso
+};
 let mStep = 0;
 setInterval(() => {
-  if (muted || state === "dead") return;
-  if (mStep % 4 === 0) playTone(BASS[(mStep/4) % 4], 0.24, "triangle", 0.05);
-  if (mStep % 8 === 2) playTone(LEAD[(mStep/2|0) % 4], 0.12, "square", 0.025);
-  if (mStep % 8 === 6) playTone(LEAD[(mStep/2+2|0) % 4], 0.1, "square", 0.03);
+  if (muted || state === "dead" || state === "cut") return;
+  const M = MUSIC[lvl] || MUSIC[1];
+  if (mStep % 4 === 0) playTone(M.b[(mStep/4) % 4], 0.24, "triangle", 0.05);
+  if (mStep % 8 === 2) playTone(M.l[(mStep/2|0) % 4], 0.12, "square", 0.025);
+  if (mStep % 8 === 6) playTone(M.l[(mStep/2+2|0) % 4], 0.1, "triangle", 0.03);
   mStep = (mStep + 1) % 16;
 }, 270);
 
@@ -133,65 +142,94 @@ addEventListener("pointerdown", e => {
   if ((state === "dead" || state === "win") && !e.target.closest(".btn")) reset();
 });
 
-// --- level: platforms [x,y,w,h,type] type: 0 normal,1 slot-carpet(rubber),2 slot-machine-block,3 spike-oven ---
-// Three sections: casino floor (b1), restaurant, 2nd-floor arcade. y grows downward.
-const plats = [
-  // section 1 - casino floor
-  [0,500,520,40,0],[600,500,360,40,0],[1040,430,180,30,0],[1300,500,420,40,0],
-  [560,380,140,24,1],[840,330,130,24,1],[1180,300,140,24,0],
-  // slot machine obstacles (blocks)
-  [520,436,80,64,2],[960,436,80,64,2],[1420,436,80,64,2],
-  // section 2 - buffet + kitchen
-  [1800,500,500,40,0],[2400,500,340,40,0],[2820,440,160,30,0],[3060,500,380,40,0],
-  [2050,370,150,24,1],[2350,320,150,24,1],[2650,360,130,24,1],
-  [2320,436,80,64,2],[2980,436,80,64,2],
-  // kitchen ovens (spikes) + gap
-  [3440,500,300,40,0],[3440,462,40,38,3],[3740,462,40,38,3],
-  [3800,430,160,30,0],[4020,500,320,40,0],
-  // section 3 - escalator to arcade (climb)
-  [4400,500,400,40,0],[4700,420,140,24,1],[4860,340,140,24,1],[5020,260,160,24,1],
-  [5240,260,420,40,0], // arcade floor!
-  [5700,200,120,24,0],
-];
-const LEVEL_END = 6060;
-
-// coins [x,y,taken]
-let coins = [];
-for (const c of [[600,340],[900,270],[1230,240],[1500,440],[1720,440],[2120,310],[2420,260],[2720,300],[3120,440],[3300,440],[3560,420],[3860,370],[4100,440],[4760,360],[4920,280],[5080,200],[5400,200],[5600,200],[5760,140]])
-  coins.push({x:c[0],y:c[1],taken:false});
-
-// laser pickups + shots
-let lasers = [[2350,200],[4550,240]].map(l => ({x:l[0], y:l[1], taken:false}));
-let bolts = []; // live laser bolts
-let fireCd = 0;
-
-// rocket boosters [x,y,taken] — land on one to fill 10s of boost fuel
-let rockets = [[1050,300],[2400,240],[3560,300],[4900,180],[5450,160]].map(r => ({x:r[0], y:r[1], taken:false}));
-
-// enemies [x,y,range,speed,type] type: chef(red) walks+turns, pitboss(purple) faster
-let enemies = [
-  {x:1250,y:452,r:260,s:110,type:0},
-  {x:1900,y:452,r:300,s:130,type:0},
-  {x:2900,y:392,r:120,s:100,type:1},
-  {x:3550,y:452,r:220,s:140,type:1},
-  {x:4100,y:452,r:240,s:120,type:0},
-  {x:5300,y:212,r:280,s:150,type:1},
-].map(e => ({...e, x0:e.x, dir:1}));
+// --- levels --- L1 casino, L2 beach. plats [x,y,w,h,type]: 0 ground,1 bouncy,2 block,3 spikes
+const LEVELS = {
+ 1: { name:"CASINO", end:6060,
+  plats:[
+   [0,500,520,40,0],[600,500,360,40,0],[1040,430,180,30,0],[1300,500,420,40,0],
+   [560,380,140,24,1],[840,330,130,24,1],[1180,300,140,24,0],
+   [520,436,80,64,2],[960,436,80,64,2],[1420,436,80,64,2],
+   [1800,500,500,40,0],[2400,500,340,40,0],[2820,440,160,30,0],[3060,500,380,40,0],
+   [2050,370,150,24,1],[2350,320,150,24,1],[2650,360,130,24,1],
+   [2320,436,80,64,2],[2980,436,80,64,2],
+   [3440,500,300,40,0],[3440,462,40,38,3],[3740,462,40,38,3],
+   [3800,430,160,30,0],[4020,500,320,40,0],
+   [4400,500,400,40,0],[4700,420,140,24,1],[4860,340,140,24,1],[5020,260,160,24,1],
+   [5240,260,420,40,0],
+   [5700,200,120,24,0],
+  ],
+  coins:[[600,340],[900,270],[1230,240],[1500,440],[1720,440],[2120,310],[2420,260],[2720,300],[3120,440],[3300,440],[3560,420],[3860,370],[4100,440],[4760,360],[4920,280],[5080,200],[5400,200],[5600,200],[5760,140]],
+  lasers:[[2350,200],[2950,300],[700,250],[4700,120]],
+  rockets:[[1050,300],[2400,240],[3560,300],[4900,180],[5450,160]],
+  traps:[],
+  enemies:[{x:1250,y:452,r:260,s:110,type:0},{x:1900,y:452,r:300,s:130,type:0},{x:2900,y:392,r:120,s:100,type:1},{x:3550,y:452,r:220,s:140,type:1},{x:4100,y:452,r:240,s:120,type:0},{x:5300,y:212,r:280,s:150,type:1}],
+ },
+ 2: { name:"BEACH", end:5560,
+  plats:[
+   [0,500,420,40,0],[560,500,380,40,0],[1080,500,300,40,0],
+   [640,380,140,24,1],[900,320,140,24,1],[1240,300,140,24,0],
+   [1520,500,300,40,0],[1960,500,340,40,0],
+   [2040,370,130,24,1],[2340,320,130,24,0],
+   [2440,500,340,40,0],[2920,500,300,40,0],
+   [3040,440,140,24,1],[3300,500,360,40,0],
+   [3800,500,420,40,0],[4360,430,140,24,1],[4620,340,140,24,1],[4780,260,160,24,1],
+   [5080,260,480,40,0],
+  ],
+  coins:[[700,330],[950,260],[1280,240],[1600,440],[1850,440],[2100,310],[2400,260],[2550,440],[3000,440],[3100,380],[3400,440],[3900,440],[4100,440],[4420,370],[4680,280],[4850,200],[5250,200],[5450,200]],
+  lasers:[[1300,240],[3900,300]],
+  rockets:[[1900,240],[4600,200]],
+  traps:[[200,484],[330,484],[700,484],[980,484],[1200,286],[1450,484],[1650,484],[2100,484],[2280,484],[2700,484],[2980,484],[3120,426],[3450,484],[3900,484],[4150,484],[5200,246]],
+  enemies:[{x:800,y:452,r:200,s:120,type:0},{x:1650,y:452,r:240,s:140,type:1},{x:2600,y:452,r:220,s:120,type:0},{x:3400,y:452,r:260,s:150,type:1},{x:3950,y:452,r:240,s:130,type:0},{x:5200,y:212,r:300,s:160,type:1}],
+ }
+};
+let plats=[], coins=[], enemies=[], rockets=[], lasers=[], traps=[];
+let bolts = [], fireCd = 0, particles = [];
+let lvl=1, LEVEL_END=6060;
+const bgImgs = [null, null]; let bgLoaded = [false,false];
+[["bg-casino.jpg",0],["bg-beach.jpg",1]].forEach(([src,i]) => {
+  const im = new Image();
+  im.onload = () => { bgImgs[i] = im; bgLoaded[i] = true; };
+  im.src = src;
+});
 
 // turkey
-const P = {x:60,y:440,vx:0,vy:0,w:38,h:40,onGround:false,jumps:0,face:1,anim:0};
+const P = {x:60,y:440,vx:0,vy:0,w:38,h:40,onGround:false,jumps:0,face:1,anim:0,lastSafe:{x:60,y:440}};
 let camX = 0, state = "play", score = 0, deaths = 0, best = 0;
 let msg = "", msgT = 0;
 
+function loadLevel(n, keepHP){
+  lvl = n; const L = LEVELS[n];
+  plats = L.plats; LEVEL_END = L.end;
+  coins = L.coins.map(c => ({x:c[0],y:c[1],taken:false}));
+  lasers = L.lasers.map(l => ({x:l[0],y:l[1],taken:false}));
+  rockets = L.rockets.map(r => ({x:r[0],y:r[1],taken:false}));
+  traps = L.traps.map(t => ({x:t[0],y:t[1],alive:true}));
+  enemies = L.enemies.map(e => ({...e, x0:e.x, dir:1, dead:false}));
+  bolts = []; particles = [];
+  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1,fuel:0,ammo:0,invuln:0});
+  P.hp = keepHP ? P.hp : 10;
+  camX = 0;
+}
+function explosion(x,y,n){
+  for (let i=0;i<(n||14);i++){
+    const a = Math.random()*Math.PI*2, sp = 60+Math.random()*220;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-80,t:0.5+Math.random()*0.4,c:Math.random()<0.5?"#ff6b00":"#ffd166"});
+  }
+  beep(160,0.3,"sawtooth",0.22); beep(80,0.4,"sawtooth",0.18);
+}
+function hit(dmg){
+  if (P.invuln > 0 || state !== "play") return;
+  P.hp -= dmg; P.invuln = 1.6;
+  P.vy = -320; P.vx = 0;
+  beep(220,0.2,"sawtooth",0.2);
+  if (P.hp <= 0) die();
+}
+
 function reset(){
-  Object.assign(P,{x:60,y:440,vx:0,vy:0,onGround:false,jumps:0,face:1,fuel:0,ammo:0});
-  rockets.forEach(r => r.taken = false);
-  lasers.forEach(l => l.taken = false);
-  bolts = []; thrustOff();
-  camX = 0; state = "play";
-  coins.forEach(c => c.taken = false);
-  enemies.forEach(e => {e.x = e.x0; e.dir = 1; e.dead = false;});
-  score = 0;
+  thrustOff();
+  P.hp = 10;
+  loadLevel(1, false);
+  score = 0; state = "play";
 }
 
 function aabb(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
@@ -230,8 +268,9 @@ function update(dt){
   P.jumpHeld = jumping;
 
   fireCd -= dt;
-  // laser fire: keyboard X/F, or X/Y/shoulders/triggers on gamepad
-  let fire = keys.KeyX || keys.KeyF;
+  if (P.invuln > 0) P.invuln -= dt;
+  // laser fire: keyboard X/F/R, or R1 shoulder (also X/Y/L1/triggers) on gamepad
+  let fire = keys.KeyX || keys.KeyF || keys.KeyR;
   try {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const gp of pads){
@@ -253,8 +292,15 @@ function update(dt){
       if (e.dead) continue;
       if (b.x > e.x-6 && b.x < e.x+50 && b.y > e.y-14 && b.y < e.y+50){
         e.dead = true; b.t = 0; score += 50;
-        beep(200,0.25,"sawtooth",0.18); beep(90,0.35,"sawtooth",0.15);
+        explosion(e.x+22, e.y+24);
         msg = "BULLSEYE! +50"; msgT = 1.2;
+      }
+    }
+    for (const t of traps){
+      if (t.alive && b.x > t.x-18 && b.x < t.x+18 && b.y > t.y-18 && b.y < t.y+18){
+        t.alive = false; b.t = 0; score += 25;
+        explosion(t.x, t.y);
+        msg = "TRAP DEFUSED! +25"; msgT = 1.2;
       }
     }
   }
@@ -289,9 +335,14 @@ function update(dt){
     }
     box.x=P.x; box.y=P.y;
   }
-  // spikes
+  // spikes + booby traps hurt (10 HP system)
   for (const p of plats){
-    if (p[4]===3 && aabb({x:P.x,y:P.y,w:P.w,h:P.h},{x:p[0],y:p[1],w:p[2],h:p[3]})) die();
+    if (p[4]===3 && aabb({x:P.x,y:P.y,w:P.w,h:P.h},{x:p[0],y:p[1],w:p[2],h:p[3]})) hit(1);
+  }
+  for (const t of traps){
+    if (t.alive && aabb({x:P.x,y:P.y,w:P.w,h:P.h},{x:t.x-16,y:t.y-16,w:32,h:32})){
+      t.alive = false; explosion(t.x, t.y); hit(1);
+    }
   }
   // coins
   for (const c of coins){
@@ -321,16 +372,27 @@ function update(dt){
     e.x += e.dir*e.s*dt;
     if (e.x > e.x0+e.r) e.dir = -1;
     if (e.x < e.x0-e.r) e.dir = 1;
-    if (aabb({x:P.x,y:P.y,w:P.w,h:P.h},{x:e.x,y:e.y,w:44,h:48})) die();
+    if (aabb({x:P.x,y:P.y,w:P.w,h:P.h},{x:e.x,y:e.y,w:44,h:48})) hit(1);
   }
-  // fell in a gap
-  if (P.y > H + 80) die();
-  // win
+  // fell in a gap / water: -3 HP, respawn at last safe ground
+  if (P.y > H + 80){
+    if (P.onGround) {}
+    P.hp -= 3; P.invuln = 1.6;
+    beep(150,0.4,"sine",0.2); beep(90,0.5,"sine",0.15);
+    if (P.hp <= 0){ die(); }
+    else { P.x = P.lastSafe.x; P.y = P.lastSafe.y - 70; P.vx = 0; P.vy = 0; msg = "SPLASH! -3 HP"; msgT = 1.5; }
+  }
+  if (P.onGround) P.lastSafe = {x:P.x, y:P.y};
+  // level complete
   if (P.x > LEVEL_END){
+    if (lvl === 1){ startCutscene(); return; }
     state = "win"; best = Math.max(best, score + 500);
     beep(660,0.12,"sine"); beep(880,0.12,"sine"); beep(1100,0.2,"sine");
     msg = "GOBBLES ESCAPED! Coin bonus +500";
   }
+  // particles
+  for (const pt of particles){ pt.x += pt.vx*dt; pt.y += pt.vy*dt; pt.vy += 500*dt; pt.t -= dt; }
+  particles = particles.filter(pt => pt.t > 0);
   // camera
   const target = Math.max(0, Math.min(P.x - W*0.4, plats[plats.length-1][0]+plats[plats.length-1][2] - W));
   camX += (target - camX) * Math.min(1, dt*6);
@@ -390,22 +452,50 @@ function drawSlot(x,y){
   ctx.fillStyle="#f4a261"; ctx.fillRect(x+30,y+44,20,10);
 }
 function draw(){
-  // sky/wall gradient
-  const g = ctx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,"#2b1055"); g.addColorStop(1,"#0d0221");
-  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
-  // neon carpet hint (background stripes)
-  ctx.globalAlpha=0.15;
-  for (let i=0;i<20;i++){ctx.fillStyle=i%2?"#7b2cbf":"#e63946";ctx.fillRect(i*90-(camX*0.5)%180,0,45,H);}
-  ctx.globalAlpha=1;
+  // background
+  const img = bgImgs[lvl-1];
+  if (img){
+    const scale = Math.max(W/img.width, H/img.height);
+    const dw = img.width*scale, dh = img.height*scale;
+    ctx.drawImage(img, -(camX*0.25)%Math.max(1,dw-W) , 0, dw, dh);
+    ctx.drawImage(img, -(camX*0.25)%Math.max(1,dw-W)+dw, 0, dw, dh);
+    ctx.fillStyle = "rgba(10,5,25,0.25)"; ctx.fillRect(0,0,W,H); // readability tint
+  } else {
+    const g = ctx.createLinearGradient(0,0,0,H);
+    if (lvl===1){ g.addColorStop(0,"#2b1055"); g.addColorStop(1,"#0d0221"); }
+    else { g.addColorStop(0,"#7ec8f7"); g.addColorStop(0.55,"#bfe8ff"); g.addColorStop(1,"#e8d8a8"); }
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  }
+  if (lvl===1){
+    ctx.globalAlpha=0.15;
+    for (let i=0;i<20;i++){ctx.fillStyle=i%2?"#7b2cbf":"#e63946";ctx.fillRect(i*90-(camX*0.5)%180,0,45,H);}
+    ctx.globalAlpha=1;
+  } else {
+    // ocean water in the gaps
+    ctx.fillStyle="rgba(30,120,190,0.85)"; ctx.fillRect(0,528,W,H-528);
+    ctx.fillStyle="rgba(255,255,255,0.5)";
+    for (let i=0;i<14;i++){const wx=i*80-(camX*0.8)%160;ctx.fillRect(wx,532+Math.sin(Date.now()/400+i)*4,42,3);}
+  }
 
   ctx.save(); ctx.translate(-camX,0);
 
-  // decorations: chandeliers / arcade signs
+  // decorations: chandeliers / arcade signs / palms
+  if (lvl===2){
+    for (let i=0;i<10;i++){
+      const dx = 260+i*560;
+      if (dx > camX-120 && dx < camX+W+120){
+        ctx.strokeStyle="#8b5a2b"; ctx.lineWidth=10;
+        ctx.beginPath(); ctx.moveTo(dx,500); ctx.quadraticCurveTo(dx+8,380,dx+2,300); ctx.stroke();
+        ctx.fillStyle="#2e8b57";
+        for (let f=-2;f<=2;f++){ ctx.save(); ctx.translate(dx+2,300); ctx.rotate(f*0.5);
+          ctx.beginPath(); ctx.ellipse(38,0,40,12,0,0,7); ctx.fill(); ctx.restore(); }
+      }
+    }
+  }
   for (let i=0;i<12;i++){
     const dx = 300+i*480;
     if (dx > camX-100 && dx < camX+W+100){
-      if (i<8){ // chandelier
+      if (lvl===1 && i<8){ // chandelier
         ctx.fillStyle="#ffd166"; ctx.beginPath(); ctx.arc(dx,60,10,0,7); ctx.fill();
         ctx.strokeStyle="#ffd166"; ctx.beginPath(); ctx.moveTo(dx,0); ctx.lineTo(dx,50); ctx.stroke();
       } else { // arcade sign
@@ -418,12 +508,23 @@ function draw(){
 
   for (const p of plats){
     if (p[0]+p[2] < camX-50 || p[0] > camX+W+50) continue;
-    if (p[4]===0){ ctx.fillStyle="#6d4c3d"; ctx.fillRect(p[0],p[1],p[2],p[4]||p[3]);
-      ctx.fillStyle="#8d6e63"; ctx.fillRect(p[0],p[1],p[2],6); }
-    else if (p[4]===1){ ctx.fillStyle="#e63946"; ctx.fillRect(p[0],p[1],p[2],p[3]);
-      ctx.fillStyle="#f1faee"; for(let i=0;i<p[2];i+=18) ctx.fillRect(p[0]+i,p[1]+6,4,4); } // casino carpet
+    if (p[4]===0){
+      ctx.fillStyle = lvl===1 ? "#6d4c3d" : "#d9b877"; ctx.fillRect(p[0],p[1],p[2],p[3]);
+      ctx.fillStyle = lvl===1 ? "#8d6e63" : "#f0d9a8"; ctx.fillRect(p[0],p[1],p[2],6);
+      if (lvl===2){ ctx.fillStyle="#c9a86a"; for(let i=0;i<p[2];i+=26) ctx.fillRect(p[0]+i,p[1]+14+(i%3)*7,10,3); }
+    }
+    else if (p[4]===1){ ctx.fillStyle=lvl===1?"#e63946":"#ff8fab"; ctx.fillRect(p[0],p[1],p[2],p[3]);
+      ctx.fillStyle="#f1faee"; for(let i=0;i<p[2];i+=18) ctx.fillRect(p[0]+i,p[1]+6,4,4); } // bouncy carpet/towel
     else if (p[4]===2){ drawSlot(p[0],p[1]); }
     else if (p[4]===3){ ctx.fillStyle="#ff6b00"; for(let i=0;i<p[2];i+=10){ctx.beginPath();ctx.moveTo(p[0]+i,p[1]+p[3]);ctx.lineTo(p[0]+i+5,p[1]);ctx.lineTo(p[0]+i+10,p[1]+p[3]);ctx.fill();} }
+  }
+  // booby traps
+  for (const t of traps){
+    if (!t.alive || t.x < camX-60 || t.x > camX+W+60) continue;
+    ctx.fillStyle="#2b2b33"; ctx.beginPath(); ctx.arc(t.x,t.y,14,0,7); ctx.fill();
+    ctx.fillStyle="#111"; for (let a=0;a<8;a++){ ctx.save(); ctx.translate(t.x,t.y); ctx.rotate(a*Math.PI/4);
+      ctx.fillRect(12,-2.5,9,5); ctx.restore(); }
+    ctx.fillStyle="#ff6b6b"; ctx.beginPath(); ctx.arc(t.x,t.y,4,0,7); ctx.fill();
   }
   // coins
   for (const c of coins){
@@ -470,6 +571,13 @@ function draw(){
 
   ctx.restore();
 
+  // explosion particles
+  for (const pt of particles){
+    ctx.globalAlpha = Math.max(0, pt.t*1.6);
+    ctx.fillStyle = pt.c; ctx.beginPath(); ctx.arc(pt.x,pt.y,5,0,7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
   // HUD
   let gpName = "";
   try {
@@ -477,7 +585,7 @@ function draw(){
     for (const gp of pads) if (gp) { gpName = "   🎮 " + gp.id.slice(0,24); break; }
   } catch(e){}
   document.getElementById("hud").textContent =
-    "🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"") + (P.fuel>0?"   🚀 "+P.fuel.toFixed(1)+"s":"") + (P.ammo>0?"   🔫 "+P.ammo:"") + gpName;
+    "❤"+Math.max(0,P.hp) + "   🪙 "+score + "   💀 " + deaths + (best?"   🏆 best "+best:"") + (P.fuel>0?"   🚀 "+P.fuel.toFixed(1)+"s":"") + (P.ammo>0?"   🔫 "+P.ammo:"") + gpName;
   if (state==="dead"){
     ctx.fillStyle="rgba(0,0,0,0.6)"; ctx.fillRect(0,0,W,H);
     ctx.fillStyle="#ff6b6b"; ctx.font="bold 40px monospace"; ctx.fillText("GOBBLED!",W/2-120,H/2-20);
@@ -501,6 +609,31 @@ function draw(){
   }
 }
 
+// --- cutscene between levels ---
+let cutPlaying = false;
+function startCutscene(){
+  state = "cut"; thrustOff();
+  const v = document.getElementById("cutv");
+  const box = document.getElementById("cut");
+  const skip = document.getElementById("cutSkip");
+  box.style.display = "block"; skip.style.display = "block";
+  cutPlaying = true;
+  v.onended = endCutscene;
+  v.onerror = endCutscene;
+  v.src = "cutscene-casino-beach.mp4";
+  v.play().catch(endCutscene);
+}
+function endCutscene(){
+  if (!cutPlaying) return;
+  cutPlaying = false;
+  document.getElementById("cut").style.display = "none";
+  document.getElementById("cutSkip").style.display = "none";
+  loadLevel(2, true);
+  state = "play";
+  msg = "WELCOME TO THE BEACH! Watch for booby traps 💣"; msgT = 3;
+}
+document.getElementById("cutSkip").addEventListener("click", endCutscene);
+
 // gamepad meta (restart/pause) — must run even when dead/won
 function gpMeta(){
   try {
@@ -508,6 +641,7 @@ function gpMeta(){
     for (const gp of pads){
       if (!gp) continue;
       const pressed = gp.buttons.some ? gp.buttons.some(b => b.pressed) : false;
+      if (state==="cut" && pressed && !P.gpAny) endCutscene();
       if ((state==="dead"||state==="win") && pressed && !P.gpAny) reset();
       P.gpAny = pressed;
       break;
@@ -529,6 +663,7 @@ if (!CanvasRenderingContext2D.prototype.roundRect){
     this.arcTo(x,y+h,x,y,r); this.arcTo(x,y,x+w,y,r); return this;
   };
 }
+loadLevel(1, false);
 loop();
 </script>
 </body>
